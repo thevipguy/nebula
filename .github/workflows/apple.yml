@@ -198,7 +198,7 @@ jobs:
             ${{ runner.temp }}/start*/*.log
             ${{ runner.temp }}/sim/**
           if-no-files-found: ignore
-       - name: Package iOS IPA
+      - name: Package iOS IPA
         run: |
           cd "$HOME/nebula-work/ios-device"
           mkdir -p ipa/Payload
