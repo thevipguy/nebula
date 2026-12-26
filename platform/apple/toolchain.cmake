@@ -12,7 +12,7 @@
 # One architecture a build; a universal Mac app is two builds joined with lipo (build_macos.sh).
 
 # try_compile projects read the toolchain file again without the cache: carry the choices in the environment.
-foreach(name LLVM LIBCXX PLATFORM ARCH SDK)
+foreach(name LLVM LIBCXX PLATFORM ARCH SDK RUNTIME)
     if(DEFINED NEBULA_APPLE_${name})
         set(ENV{NEBULA_APPLE_${name}} "${NEBULA_APPLE_${name}}")
     elseif(DEFINED ENV{NEBULA_APPLE_${name}})
@@ -101,11 +101,17 @@ elseif(NEBULA_APPLE_PLATFORM STREQUAL "ios-simulator")
     set(nebula_apple_xcode_runtime_name iossim)
 endif()
 if(nebula_apple_xcode_runtime_name)
+    if(NEBULA_APPLE_RUNTIME)
+        set(nebula_apple_xcode_runtime "${NEBULA_APPLE_RUNTIME}")
+    else()
     execute_process(COMMAND xcrun --find clang OUTPUT_VARIABLE nebula_apple_xcode_clang OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
     get_filename_component(nebula_apple_xcode_bin "${nebula_apple_xcode_clang}" DIRECTORY)
     file(GLOB nebula_apple_xcode_runtime
          "${nebula_apple_xcode_bin}/../lib/clang/*/lib/darwin/libclang_rt.${nebula_apple_xcode_runtime_name}.a")
-    list(GET nebula_apple_xcode_runtime 0 nebula_apple_xcode_runtime)
+    if(nebula_apple_xcode_runtime)
+        list(GET nebula_apple_xcode_runtime 0 nebula_apple_xcode_runtime)
+    endif()
+    endif()
     if(NOT nebula_apple_xcode_runtime OR NOT EXISTS "${nebula_apple_xcode_runtime}")
         message(FATAL_ERROR "This build needs Xcode's libclang_rt.${nebula_apple_xcode_runtime_name}.a (next to its clang): none found")
     endif()
