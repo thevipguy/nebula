@@ -198,3 +198,16 @@ jobs:
             ${{ runner.temp }}/start*/*.log
             ${{ runner.temp }}/sim/**
           if-no-files-found: ignore
+      - name: Package iOS IPA
+        run: |
+          cd "$HOME/nebula-work/ios-device"
+          mkdir -p ipa/Payload
+          cp -R Nebula.app ipa/Payload/
+          cd ipa
+          zip -qry ../Nebula.ipa Payload
+
+      - name: Upload iOS IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nebula-iOS-unsigned-IPA
+          path: ~/nebula-work/ios-device/Nebula.ipa
