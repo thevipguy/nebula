@@ -1,0 +1,22 @@
+name: Experimental WSL iOS host tools
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host-tools:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build build-essential pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl1-mesa-dev libegl1-mesa-dev libasound2-dev libpulse-dev libudev-dev
+      - name: Fetch project dependencies
+        run: bash tools/fetch_build_deps.sh "$HOME/nebula-tools/deps" apple
+      - name: Build native shader tools
+        run: bash platform/wsl-ios/build.sh host
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experimental-linux-shader-tools
+          path: ~/nebula-wsl-work/host/host-tools/
+          if-no-files-found: error
