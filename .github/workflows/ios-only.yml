@@ -1,0 +1,125 @@
+name: Nebula iOS Only
+# SPDX-License-Identifier: GPL-3.0-only
+# Build the three native macOS shader tools, then the iOS device app.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nebula-ios-only-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  LLVM_VERSION: '22.1.6'
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+  HOMEBREW_NO_INSTALL_CLEANUP: '1'
+
+jobs:
+  ios:
+    name: iPhone and iPad ARM64
+    runs-on: macos-15
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check runner and configure paths
+        id: runner-info
+        run: |
+          test "$(uname -m)" = arm64
+          echo "TOOLS=$HOME/nebula-tools" >> "$GITHUB_ENV"
+          echo "WORK=$HOME/nebula-work" >> "$GITHUB_ENV"
+          echo "LLVM_ROOT=$HOME/nebula-tools/toolchain/llvm" >> "$GITHUB_ENV"
+          echo "sdk=$(xcrun --sdk macosx --show-sdk-version)-$(xcrun --sdk iphoneos --show-sdk-version)-$(xcodebuild -version | shasum -a 256 | cut -c1-12)" >> "$GITHUB_OUTPUT"
+          xcodebuild -version
+          df -h
+      - id: cache
+        uses: ./.github/actions/compiler-cache
+        with:
+          name: ios-only
+          size: 1536M
+      - name: Build tools
+        run: |
+          command -v ninja >/dev/null || brew install ninja
+          llvm="$TOOLS/toolchain/llvm"
+          mkdir -p "$llvm"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm.tar.xz" \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/LLVM-$LLVM_VERSION-macOS-ARM64.tar.xz"
+          tar -xJf "$RUNNER_TEMP/llvm.tar.xz" -C "$llvm" --strip-components=1
+          rm "$RUNNER_TEMP/llvm.tar.xz"
+          rustup target add aarch64-apple-darwin aarch64-apple-ios
+      - name: Cache ARM64 libc++
+        id: libcxx
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/nebula-tools/toolchain/libcxx/macos-arm64
+            ~/nebula-tools/toolchain/libcxx/ios-arm64
+          key: libcxx-ios-device-v1-${{ env.LLVM_VERSION }}-${{ steps.runner-info.outputs.sdk }}-${{ hashFiles('platform/apple/build_libcxx.sh') }}
+      - name: Build ARM64 libc++
+        if: steps.libcxx.outputs.cache-hit != 'true'
+        run: |
+          src="$RUNNER_TEMP/llvm-src"
+          mkdir -p "$src"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm-project.tar.xz" \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/llvm-project-$LLVM_VERSION.src.tar.xz"
+          tar -xJf "$RUNNER_TEMP/llvm-project.tar.xz" -C "$src" --strip-components=1
+          for platform in macos ios; do
+            sh platform/apple/build_libcxx.sh "$src" "$LLVM_ROOT" "$TOOLS/toolchain/libcxx" "$platform" arm64
+            rm -rf "$TOOLS/toolchain/libcxx/build-$platform-arm64"
+          done
+          rm -rf "$src" "$RUNNER_TEMP/llvm-project.tar.xz"
+      - name: Dependencies
+        run: |
+          sh tools/fetch_build_deps.sh "$TOOLS/deps" apple
+      - name: Build native shader tools only
+        run: |
+          tree="$WORK/macos-arm64/host"
+          cmake -S platform/apple -B "$tree" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/platform/apple/toolchain.cmake" \
+            -DNEBULA_APPLE_LLVM="$LLVM_ROOT" \
+            -DNEBULA_APPLE_LIBCXX="$TOOLS/toolchain/libcxx" \
+            -DNEBULA_APPLE_PLATFORM=macos -DNEBULA_APPLE_ARCH=arm64 \
+            -DNEBULA_APPLE_SDK="$(xcrun --sdk macosx --show-sdk-path)" \
+            -DNEBULA_DEPS="$TOOLS/deps"
+          cmake --build "$tree" --target nebula_apple_native_spirv nebula_apple_utility_spirv nebula_apple_programs_msl
+          for tool in galaxy_native_spirv galaxy_utility_spirv programs_msl; do
+            test -x "$tree/host-tools/$tool"
+          done
+      - name: Build Nebula.app (iPhone and iPad)
+        run: |
+          sh platform/ios/build_ios.sh -t "$TOOLS" -w "$HOME/nebula-work/ios-device" \
+            -H "$WORK/macos-arm64/host/host-tools" -p iphoneos
+      - name: Package iOS IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$HOME/nebula-work/ios-device"
+          test -f Nebula.app/Info.plist
+          test -f Nebula.app/Nebula
+          rm -rf ipa Nebula.ipa
+          mkdir -p ipa/Payload
+          cp -R Nebula.app ipa/Payload/
+          (cd ipa && zip -qry ../Nebula.ipa Payload)
+          unzip -tq Nebula.ipa
+      - name: Upload iOS IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nebula-iOS-unsigned-IPA
+          path: ${{ env.WORK }}/ios-device/Nebula.ipa
+          if-no-files-found: error
+      - name: Save compiler cache
+        if: always() && steps.cache.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ steps.cache.outputs.key }}
+      - name: Save shader stage cache
+        if: always() && steps.cache.outputs.stages-key != ''
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/program-stages
+          key: ${{ steps.cache.outputs.stages-key }}
