@@ -170,6 +170,24 @@ jobs:
         run: |
           sh platform/ios/build_ios.sh -t "$TOOLS" -w "$HOME/nebula-work/ios-device" \
             -H "$WORK/macos-arm64/host/host-tools" -p iphoneos
+      - name: Package iOS IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$HOME/nebula-work/ios-device"
+          test -f Nebula.app/Info.plist
+          test -f Nebula.app/Nebula
+          rm -rf ipa Nebula.ipa
+          mkdir -p ipa/Payload
+          cp -R Nebula.app ipa/Payload/
+          (cd ipa && zip -qry ../Nebula.ipa Payload)
+          unzip -tq Nebula.ipa
+      - name: Upload iOS IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nebula-iOS-unsigned-IPA
+          path: ${{ env.WORK }}/ios-device/Nebula.ipa
+          if-no-files-found: error
       - name: The iOS app's packaging (icon catalog, privacy manifest, plist keys)
         run: |
           for app in "$HOME/nebula-work/ios-sim/Nebula.app" "$HOME/nebula-work/ios-device/Nebula.app"; do
@@ -198,16 +216,3 @@ jobs:
             ${{ runner.temp }}/start*/*.log
             ${{ runner.temp }}/sim/**
           if-no-files-found: ignore
-      - name: Package iOS IPA
-        run: |
-          cd "$HOME/nebula-work/ios-device"
-          mkdir -p ipa/Payload
-          cp -R Nebula.app ipa/Payload/
-          cd ipa
-          zip -qry ../Nebula.ipa Payload
-
-      - name: Upload iOS IPA
-        uses: actions/upload-artifact@v4
-        with:
-          name: Nebula-iOS-unsigned-IPA
-          path: ~/nebula-work/ios-device/Nebula.ipa
