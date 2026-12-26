@@ -1,6 +1,6 @@
 name: Nebula iOS Only
 # SPDX-License-Identifier: GPL-3.0-only
-# Build the three native macOS shader tools, then the iOS device app.
+# Build the four native macOS shader tools, then the iOS device app.
 on:
   workflow_dispatch:
 
@@ -50,7 +50,7 @@ jobs:
           rustup target add aarch64-apple-darwin aarch64-apple-ios
       - name: Cache ARM64 libc++
         id: libcxx
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/nebula-tools/toolchain/libcxx/macos-arm64
@@ -69,6 +69,15 @@ jobs:
             rm -rf "$TOOLS/toolchain/libcxx/build-$platform-arm64"
           done
           rm -rf "$src" "$RUNNER_TEMP/llvm-project.tar.xz"
+      - name: Save ARM64 libc++
+        if: steps.libcxx.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/nebula-tools/toolchain/libcxx/macos-arm64
+            ~/nebula-tools/toolchain/libcxx/ios-arm64
+          key: ${{ steps.libcxx.outputs.cache-primary-key }}
       - name: Dependencies
         run: |
           sh tools/fetch_build_deps.sh "$TOOLS/deps" apple
@@ -83,8 +92,8 @@ jobs:
             -DNEBULA_APPLE_PLATFORM=macos -DNEBULA_APPLE_ARCH=arm64 \
             -DNEBULA_APPLE_SDK="$(xcrun --sdk macosx --show-sdk-path)" \
             -DNEBULA_DEPS="$TOOLS/deps"
-          cmake --build "$tree" --target nebula_apple_native_spirv nebula_apple_utility_spirv nebula_apple_programs_msl
-          for tool in galaxy_native_spirv galaxy_utility_spirv programs_msl; do
+          cmake --build "$tree" --target nebula_apple_native_spirv nebula_apple_utility_spirv nebula_apple_programs_msl nebula_apple_utility_msl
+          for tool in galaxy_native_spirv galaxy_utility_spirv programs_msl utility_msl; do
             test -x "$tree/host-tools/$tool"
           done
       - name: Build Nebula.app (iPhone and iPad)
