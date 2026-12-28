@@ -45,12 +45,12 @@ runs:
           echo "RUSTC_WRAPPER=sccache"
           echo "NEBULA_PROGRAM_STAGES=$(cd "$RUNNER_TEMP" && pwd -W 2>/dev/null || pwd)/program-stages"
         } >> "$GITHUB_ENV"
-    - uses: actions/cache/restore@v6
+    - uses: actions/cache/restore@v4
       with:
         path: ${{ runner.temp }}/sccache
         key: ${{ steps.key.outputs.key }}
         restore-keys: ${{ steps.key.outputs.prefix }}
-    - uses: actions/cache/restore@v6
+    - uses: actions/cache/restore@v4
       with:
         path: ${{ runner.temp }}/program-stages
         key: ${{ steps.key.outputs.stages-key }}
