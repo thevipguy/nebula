@@ -1,0 +1,213 @@
+name: Nebula iOS Support
+# SPDX-License-Identifier: GPL-3.0-only
+# Build the four native macOS shader tools, then the iOS device app.
+on:
+  workflow_dispatch:
+    inputs:
+      no_mods:
+        description: 'Plain game module only (diagnostic build)'
+        type: boolean
+        default: true
+      sign_ipa:
+        description: 'Apple Development signing (private repository only)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nebula-ios-support-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  LLVM_VERSION: '22.1.6'
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+  HOMEBREW_NO_INSTALL_CLEANUP: '1'
+
+jobs:
+  ios:
+    name: iPhone and iPad ARM64
+    runs-on: macos-15
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check runner and configure paths
+        id: runner-info
+        run: |
+          test "$(uname -m)" = arm64
+          echo "TOOLS=$HOME/nebula-tools" >> "$GITHUB_ENV"
+          echo "WORK=$HOME/nebula-work" >> "$GITHUB_ENV"
+          echo "LLVM_ROOT=$HOME/nebula-tools/toolchain/llvm" >> "$GITHUB_ENV"
+          echo "sdk=$(xcrun --sdk macosx --show-sdk-version)-$(xcrun --sdk iphoneos --show-sdk-version)-$(xcodebuild -version | shasum -a 256 | cut -c1-12)" >> "$GITHUB_OUTPUT"
+          xcodebuild -version
+          df -h
+      - name: Check signing policy
+        env:
+          SIGN_IPA: ${{ inputs.sign_ipa }}
+          PRIVATE_REPO: ${{ github.event.repository.private }}
+        run: |
+          if [[ "$SIGN_IPA" == true && "$PRIVATE_REPO" != true ]]; then
+            echo "::error::Use a private repository for signed artifacts containing a device provisioning profile."
+            exit 1
+          fi
+      - name: Build tools
+        run: |
+          command -v ninja >/dev/null || brew install ninja
+          llvm="$TOOLS/toolchain/llvm"
+          mkdir -p "$llvm"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm.tar.xz" \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/LLVM-$LLVM_VERSION-macOS-ARM64.tar.xz"
+          tar -xJf "$RUNNER_TEMP/llvm.tar.xz" -C "$llvm" --strip-components=1
+          rm "$RUNNER_TEMP/llvm.tar.xz"
+          rustup target add aarch64-apple-darwin aarch64-apple-ios
+      - name: Cache ARM64 libc++
+        id: libcxx
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/nebula-tools/toolchain/libcxx/macos-arm64
+            ~/nebula-tools/toolchain/libcxx/ios-arm64
+          key: libcxx-ios-device-v1-${{ env.LLVM_VERSION }}-${{ steps.runner-info.outputs.sdk }}-${{ hashFiles('platform/apple/build_libcxx.sh') }}
+      - name: Build ARM64 libc++
+        if: steps.libcxx.outputs.cache-hit != 'true'
+        run: |
+          src="$RUNNER_TEMP/llvm-src"
+          mkdir -p "$src"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm-project.tar.xz" \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/llvm-project-$LLVM_VERSION.src.tar.xz"
+          tar -xJf "$RUNNER_TEMP/llvm-project.tar.xz" -C "$src" --strip-components=1
+          for platform in macos ios; do
+            sh platform/apple/build_libcxx.sh "$src" "$LLVM_ROOT" "$TOOLS/toolchain/libcxx" "$platform" arm64
+            rm -rf "$TOOLS/toolchain/libcxx/build-$platform-arm64"
+          done
+          rm -rf "$src" "$RUNNER_TEMP/llvm-project.tar.xz"
+      - name: Save ARM64 libc++
+        if: steps.libcxx.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/nebula-tools/toolchain/libcxx/macos-arm64
+            ~/nebula-tools/toolchain/libcxx/ios-arm64
+          key: ${{ steps.libcxx.outputs.cache-primary-key }}
+      - name: Dependencies
+        run: |
+          sh tools/fetch_build_deps.sh "$TOOLS/deps" apple
+      - name: Build native shader tools only
+        run: |
+          tree="$WORK/macos-arm64/host"
+          cmake -S platform/apple -B "$tree" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/platform/apple/toolchain.cmake" \
+            -DNEBULA_APPLE_LLVM="$LLVM_ROOT" \
+            -DNEBULA_APPLE_LIBCXX="$TOOLS/toolchain/libcxx" \
+            -DNEBULA_APPLE_PLATFORM=macos -DNEBULA_APPLE_ARCH=arm64 \
+            -DNEBULA_APPLE_SDK="$(xcrun --sdk macosx --show-sdk-path)" \
+            -DNEBULA_DEPS="$TOOLS/deps"
+          cmake --build "$tree" --target nebula_apple_native_spirv nebula_apple_utility_spirv nebula_apple_programs_msl nebula_apple_utility_msl
+          for tool in galaxy_native_spirv galaxy_utility_spirv programs_msl utility_msl; do
+            test -x "$tree/host-tools/$tool"
+          done
+      - name: Import development signing identity
+        if: inputs.sign_ipa
+        env:
+          P12_BASE64: ${{ secrets.IOS_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
+          PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$P12_BASE64" && test -n "$PROFILE_BASE64"
+          umask 077
+          printf '%s' "$P12_BASE64" | base64 -D > "$RUNNER_TEMP/nebula.p12"
+          printf '%s' "$PROFILE_BASE64" | base64 -D > "$RUNNER_TEMP/nebula.mobileprovision"
+          keychain="$RUNNER_TEMP/nebula-signing.keychain-db"
+          password="$(openssl rand -hex 32)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          security import "$RUNNER_TEMP/nebula.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/Apple Development:/ {print $2; exit}')"
+          test -n "$identity"
+          security cms -D -i "$RUNNER_TEMP/nebula.mobileprovision" > "$RUNNER_TEMP/nebula-profile.plist"
+          python3 - "$RUNNER_TEMP/nebula-profile.plist" "$identity" <<'PY'
+          import datetime, hashlib, plistlib, sys
+          with open(sys.argv[1], "rb") as f:
+              p = plistlib.load(f)
+          e = p["Entitlements"]
+          assert p["ExpirationDate"] > datetime.datetime.utcnow(), "Expired provisioning profile"
+          assert e["application-identifier"].endswith(".dev.nebula.galaxy"), "Use explicit Nebula App ID"
+          assert e.get("get-task-allow"), "Development profile required"
+          assert p.get("ProvisionedDevices"), "Register the target device"
+          assert e.get("com.apple.developer.kernel.extended-virtual-addressing"), "Enable Extended Virtual Addressing in the App ID and regenerate the profile"
+          assert sys.argv[2].upper() in [hashlib.sha1(c).hexdigest().upper() for c in p["DeveloperCertificates"]], "Certificate not in profile"
+          PY
+          echo "NEBULA_SIGN_ID=$identity" >> "$GITHUB_ENV"
+          echo "NEBULA_SIGN_PROFILE=$RUNNER_TEMP/nebula.mobileprovision" >> "$GITHUB_ENV"
+      - name: Build Nebula.app (iPhone and iPad)
+        env:
+          NO_MODS: ${{ inputs.no_mods }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(-t "$TOOLS" -w "$WORK/ios-device" -H "$WORK/macos-arm64/host/host-tools" -p iphoneos)
+          if [[ "$NO_MODS" == true ]]; then args+=(-n); fi
+          if [[ -n "${NEBULA_SIGN_ID:-}" ]]; then args+=(-c "$NEBULA_SIGN_ID" -e "$NEBULA_SIGN_PROFILE"); fi
+          sh platform/ios/build_ios.sh "${args[@]}"
+      - name: Validate iOS binaries and collect diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$WORK/ios-device/Nebula.app"
+          fw="$app/Frameworks/smg_game.framework"
+          out="$RUNNER_TEMP/nebula-diagnostics"
+          mkdir -p "$out"
+          test -f "$fw/smg_game_plain"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign --verify --strict --verbose=2 "$fw/smg_game_plain"
+          for bin in "$app/Nebula" "$fw/smg_game_plain" "$fw/smg_game"; do
+            [[ -f "$bin" ]] || continue
+            name="$(basename "$bin")"
+            lipo -verify_arch arm64 "$bin"
+            { file "$bin"; xcrun vtool -show-build "$bin"; otool -L "$bin"; xcrun dwarfdump --uuid "$bin"; } > "$out/$name.txt"
+            xcrun dsymutil "$bin" -o "$out/$name.dSYM" || echo "::warning::Could not generate dSYM for $name"
+          done
+          xcodebuild -version > "$out/xcode.txt"
+          xcrun --sdk iphoneos --show-sdk-version >> "$out/xcode.txt"
+          if [[ -n "${NEBULA_SIGN_ID:-}" ]]; then
+            codesign -d --entitlements :- "$app" > "$RUNNER_TEMP/nebula-app-entitlements.plist"
+            /usr/libexec/PlistBuddy -c 'Print :com.apple.developer.kernel.extended-virtual-addressing' "$RUNNER_TEMP/nebula-app-entitlements.plist" | grep -qx true
+          fi
+      - name: Upload diagnostics
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nebula-iOS-diagnostics
+          path: ${{ runner.temp }}/nebula-diagnostics
+          if-no-files-found: error
+      - name: Package iOS IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$HOME/nebula-work/ios-device"
+          test -f Nebula.app/Info.plist
+          test -f Nebula.app/Nebula
+          rm -rf ipa Nebula.ipa
+          mkdir -p ipa/Payload
+          cp -R Nebula.app ipa/Payload/
+          (cd ipa && zip -qry ../Nebula.ipa Payload)
+          unzip -tq Nebula.ipa
+      - name: Upload iOS IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nebula-iOS-${{ inputs.sign_ipa && 'signed' || 'unsigned' }}-IPA
+          path: ${{ env.WORK }}/ios-device/Nebula.ipa
+          if-no-files-found: error
+      - name: Remove signing material
+        if: always() && inputs.sign_ipa
+        shell: bash
+        run: |
+          security delete-keychain "$RUNNER_TEMP/nebula-signing.keychain-db" || true
+          rm -f "$RUNNER_TEMP/nebula.p12" "$RUNNER_TEMP/nebula.mobileprovision" "$RUNNER_TEMP/nebula-profile.plist" "$RUNNER_TEMP/nebula-app-entitlements.plist"
