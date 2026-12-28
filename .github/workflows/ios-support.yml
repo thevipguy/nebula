@@ -2,6 +2,10 @@ name: Nebula iOS Support
 # SPDX-License-Identifier: GPL-3.0-only
 # Build the four native macOS shader tools, then the iOS device app.
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ios-support.yml'
   workflow_dispatch:
     inputs:
       no_mods:
@@ -149,7 +153,7 @@ jobs:
           echo "NEBULA_SIGN_PROFILE=$RUNNER_TEMP/nebula.mobileprovision" >> "$GITHUB_ENV"
       - name: Build Nebula.app (iPhone and iPad)
         env:
-          NO_MODS: ${{ inputs.no_mods }}
+          NO_MODS: ${{ github.event_name == 'push' || inputs.no_mods }}
         shell: bash
         run: |
           set -euo pipefail
