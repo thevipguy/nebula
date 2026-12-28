@@ -26,10 +26,10 @@ jobs:
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
       - name: Build and run
         run: |
-          brew install ninja
+          command -v ninja >/dev/null || brew install ninja
           cmake -S tests/unit -B "$RUNNER_TEMP/unit" -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/unit" -- -k 0
           # One at a time, as on Linux: some tests measure a thread's processor time against the clock.
@@ -51,7 +51,7 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
       - id: cache
         uses: ./.github/actions/compiler-cache
         with:
@@ -61,7 +61,7 @@ jobs:
         run: |
           echo "TOOLS=$HOME/nebula-tools" >> "$GITHUB_ENV"
           echo "WORK=$HOME/nebula-work" >> "$GITHUB_ENV"
-          brew install ninja
+          command -v ninja >/dev/null || brew install ninja
           llvm="$HOME/nebula-tools/toolchain/llvm"
           mkdir -p "$llvm"
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm.tar.xz" \
@@ -72,13 +72,13 @@ jobs:
           rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim
       - name: Restore libc++ (Mac)
         id: libcxx-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@v4
         with:
           path: ~/nebula-tools/toolchain/libcxx
           key: libcxx-macos-universal-${{ env.LLVM_VERSION }}-${{ hashFiles('platform/apple/build_libcxx.sh') }}
       - name: Restore libc++ (iOS)
         id: libcxx-ios-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@v4
         with:
           path: ~/nebula-tools/libcxx-ios
           key: libcxx-ios-${{ env.LLVM_VERSION }}-${{ hashFiles('platform/apple/build_libcxx.sh') }}
@@ -104,7 +104,7 @@ jobs:
           fi
       - name: Save libc++ (iOS)
         if: steps.libcxx-ios-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@v4
         with:
           path: ~/nebula-tools/libcxx-ios
           key: ${{ steps.libcxx-ios-cache.outputs.cache-primary-key }}
