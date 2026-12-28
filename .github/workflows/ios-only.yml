@@ -22,7 +22,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 300
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
       - name: Check runner and configure paths
         id: runner-info
         run: |
@@ -50,7 +50,7 @@ jobs:
           rustup target add aarch64-apple-darwin aarch64-apple-ios
       - name: Cache ARM64 libc++
         id: libcxx
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/nebula-tools/toolchain/libcxx/macos-arm64
@@ -72,7 +72,7 @@ jobs:
       - name: Save ARM64 libc++
         if: steps.libcxx.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@v4
         with:
           path: |
             ~/nebula-tools/toolchain/libcxx/macos-arm64
@@ -121,14 +121,14 @@ jobs:
       - name: Save compiler cache
         if: always() && steps.cache.outputs.key != ''
         continue-on-error: true
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/sccache
           key: ${{ steps.cache.outputs.key }}
       - name: Save shader stage cache
         if: always() && steps.cache.outputs.stages-key != ''
         continue-on-error: true
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/program-stages
           key: ${{ steps.cache.outputs.stages-key }}
