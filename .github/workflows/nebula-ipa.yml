@@ -30,12 +30,15 @@ jobs:
       - name: Check runner and configure paths
         id: runner-info
         run: |
+          uname -m
+          sw_vers
           test "$(uname -m)" = arm64
           echo "TOOLS=$HOME/nebula-tools" >> "$GITHUB_ENV"
           echo "WORK=$HOME/nebula-work" >> "$GITHUB_ENV"
           echo "LLVM_ROOT=$HOME/nebula-tools/toolchain/llvm" >> "$GITHUB_ENV"
           echo "sdk=$(xcrun --sdk macosx --show-sdk-version)-$(xcrun --sdk iphoneos --show-sdk-version)-$(xcodebuild -version | shasum -a 256 | cut -c1-12)" >> "$GITHUB_OUTPUT"
           xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
           df -h
       - name: Build tools
         run: |
