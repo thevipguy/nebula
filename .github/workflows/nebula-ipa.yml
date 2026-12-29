@@ -1,4 +1,4 @@
-name: Build Nebula IPA
+name: Build Nebula IPA 2.0.1
 # SPDX-License-Identifier: GPL-3.0-only
 # Build the four native macOS shader tools, then the iOS device app.
 on:
@@ -17,6 +17,9 @@ concurrency:
 
 env:
   LLVM_VERSION: '22.1.6'
+  RUST_TOOLCHAIN: '1.100.1'
+  LLVM_SHA256_MACOS: '8059d9d9eeb059c30d812b4a37291888f8dcba04d2b5ace61fd12d2904eaa0e9'
+  LLVM_SHA256_SOURCE: '6e0b376a1f6d9873e7dfb09ae6e04b9c7024400f01733fa4c29be69d5c138bc2'
   HOMEBREW_NO_AUTO_UPDATE: '1'
   HOMEBREW_NO_INSTALL_CLEANUP: '1'
 
@@ -26,7 +29,12 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 300
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout official Nebula 2.0.1 source
+        uses: actions/checkout@v4
+        with:
+          repository: keepvaibin/nebula
+          ref: v2.0.1
+          persist-credentials: false
       - name: Check runner and configure paths
         id: runner-info
         run: |
@@ -47,8 +55,11 @@ jobs:
           mkdir -p "$llvm"
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm.tar.xz" \
             "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/LLVM-$LLVM_VERSION-macOS-ARM64.tar.xz"
+          echo "$LLVM_SHA256_MACOS  $RUNNER_TEMP/llvm.tar.xz" | shasum -a 256 -c -
           tar -xJf "$RUNNER_TEMP/llvm.tar.xz" -C "$llvm" --strip-components=1
           rm "$RUNNER_TEMP/llvm.tar.xz"
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
           rustup target add aarch64-apple-darwin aarch64-apple-ios
       - name: Cache ARM64 libc++
         id: libcxx
@@ -65,6 +76,7 @@ jobs:
           mkdir -p "$src"
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm-project.tar.xz" \
             "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/llvm-project-$LLVM_VERSION.src.tar.xz"
+          echo "$LLVM_SHA256_SOURCE  $RUNNER_TEMP/llvm-project.tar.xz" | shasum -a 256 -c -
           tar -xJf "$RUNNER_TEMP/llvm-project.tar.xz" -C "$src" --strip-components=1
           for platform in macos ios; do
             sh platform/apple/build_libcxx.sh "$src" "$LLVM_ROOT" "$TOOLS/toolchain/libcxx" "$platform" arm64
@@ -142,6 +154,6 @@ jobs:
       - name: Upload iOS IPA
         uses: actions/upload-artifact@v4
         with:
-          name: Nebula-iOS-ARM64
+          name: Nebula-2.0.1-iOS-ARM64
           path: ${{ env.WORK }}/ios-device/Nebula.ipa
           if-no-files-found: error
